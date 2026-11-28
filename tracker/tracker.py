@@ -61,7 +61,6 @@ def fetch_fastflights(trip, leg, date, cabin, frm, to, max_stops):
     if not r["ok"]: raise RuntimeError(r.get("error"))
     rows = []
     for f in r["flights"]:
-        if not f.get("price"): continue
         l0, l1 = f["legs"][0], f["legs"][-1]
         rows.append(_row(trip, leg, date, cabin, "fastflights", airlines="/".join(f["airlines"]), stops=f["stops"], via=",".join(f["via"]),
                          dep="%04d-%02d-%02d %02d:%02d" % (*l0["dep_date"], *l0["dep"]), arr="%04d-%02d-%02d %02d:%02d" % (*l1["arr_date"], *l1["arr"]),
@@ -78,10 +77,9 @@ def fetch_serpapi(trip, leg, date, cabin, frm, to, stops_param):
     rows = []
     for f in (d.get("best_flights") or []) + (d.get("other_flights") or []):
         legs, lays = f["flights"], f.get("layovers") or []
-        if not f.get("price"): continue
         rows.append(_row(trip, leg, date, cabin, "serpapi", airlines="/".join(sorted({l["airline"] for l in legs})), stops=len(legs) - 1,
                          via=",".join(l["id"] for l in lays), dep=legs[0]["departure_airport"]["time"], arr=legs[-1]["arrival_airport"]["time"],
-                         total_min=f["total_duration"], layover_min=sum(l["duration"] for l in lays), price=f["price"], token=f.get("booking_token")))
+                         total_min=f["total_duration"], layover_min=sum(l["duration"] for l in lays), price=f.get("price"), token=f.get("booking_token")))
     pi = d.get("price_insights") or None
     ins = None
     if pi and pi.get("lowest_price"):
@@ -170,7 +168,7 @@ def check_bags(full_window):
         for leg in legs(t):
             frm, to = (t["origin"], t["dest"]) if leg == "out" else (t["dest"], t["origin"])
             for cabin in t["cabins"]:
-                r = c.execute("SELECT price, airlines, date, token FROM obs WHERE trip=? AND leg=? AND cabin=? AND run_id=? AND stops<=? AND token IS NOT NULL ORDER BY price LIMIT 1",
+                r = c.execute("SELECT price, airlines, date, token FROM obs WHERE trip=? AND leg=? AND cabin=? AND run_id=? AND stops<=? AND token IS NOT NULL AND price IS NOT NULL ORDER BY price LIMIT 1",
                               (t["id"], leg, cabin, RUN_ID, t["max_stops"])).fetchone()
                 if not r: continue
                 price, airlines, date, token = r
@@ -207,7 +205,7 @@ def ski_fee(t, airlines):
 
 # ---------------------------------------------------------------- metrics
 def _best(c, trip, leg, cabin, run_id, max_stops, max_lay=None, min_stops=None):
-    sql = "SELECT price, airlines, via, stops, total_min, layover_min, date, dep FROM obs WHERE trip=? AND leg=? AND cabin=? AND run_id=? AND stops<=?"
+    sql = "SELECT price, airlines, via, stops, total_min, layover_min, date, dep FROM obs WHERE trip=? AND leg=? AND cabin=? AND run_id=? AND stops<=? AND price IS NOT NULL"
     args = [trip, leg, cabin, run_id, max_stops]
     if min_stops is not None: sql += " AND stops>=?"; args.append(min_stops)
     if max_lay is not None: sql += " AND layover_min IS NOT NULL AND layover_min<=?"; args.append(max_lay)
