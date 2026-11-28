@@ -1,10 +1,18 @@
 """Google Flights one-way reader (keyless) for the DPS<->YVR tracker."""
-import json, time, datetime
+import json, random, time, datetime
 from selectolax.lexbor import LexborHTMLParser
 from fast_flights import create_query, FlightQuery, Passengers, fetch_flights_html
 
 def _t(v):
     v = [*(v or []), None, None]; return (v[0] or 0, v[1] or 0)
+
+def _ds1_error(payload):
+    """Describe an unexpected/short script.ds:1 payload, surfacing Google ErrorResponse codes."""
+    if isinstance(payload, list) and len(payload) >= 3 and isinstance(payload[2], list):
+        for item in payload[2]:
+            if isinstance(item, list) and item and isinstance(item[0], str) and "ErrorResponse" in item[0]:
+                return f"ds:1 ErrorResponse (code {payload[0]})"
+    return "incomplete ds:1 payload"
 
 def _entry(k, bucket):
     fl = k[0]; price = k[1][0][1] if k[1] and k[1][0] else None
@@ -21,11 +29,11 @@ def _entry(k, bucket):
                 arr=f"{legs[-1]['arr_date'][1]:02d}-{legs[-1]['arr_date'][2]:02d} {legs[-1]['arr'][0]:02d}:{legs[-1]['arr'][1]:02d}",
                 total_min=sum(l["dur"] for l in legs) + lay, layover_min=lay, legs=legs)
 
-def one_way(date, frm, to, seat, adults=1, max_stops=1, currency="USD", retries=3):
+def one_way(date, frm, to, seat, adults=1, max_stops=1, currency="USD", retries=8):
     q = create_query(flights=[FlightQuery(date=date, from_airport=frm, to_airport=to, max_stops=max_stops)],
                      seat=seat, trip="one-way", passengers=Passengers(adults=adults), currency=currency, language="en-US")
     err = None
-    for _ in range(retries):
+    for attempt in range(retries):
         try:
             html = fetch_flights_html(q)
             s = LexborHTMLParser(html).css_first(r"script.ds\:1")
@@ -34,7 +42,7 @@ def one_way(date, frm, to, seat, adults=1, max_stops=1, currency="USD", retries=
             if "data:" not in txt: raise RuntimeError("no data: in ds:1 block")
             payload, _ = json.JSONDecoder().raw_decode(txt.split("data:", 1)[1].lstrip())
             if not isinstance(payload, list) or len(payload) <= 3:
-                raise RuntimeError("incomplete ds:1 payload")
+                raise RuntimeError(_ds1_error(payload))
             out = []
             for idx, bucket in ((2, "best"), (3, "other")):
                 if payload[idx] and payload[idx][0]:
@@ -43,7 +51,9 @@ def one_way(date, frm, to, seat, adults=1, max_stops=1, currency="USD", retries=
                         except Exception as e: out.append(dict(bucket=bucket, parse_error=repr(e)[:120]))
             return dict(ok=True, url=q.url(), flights=out)
         except Exception as e:
-            err = repr(e)[:300]; time.sleep(4)
+            err = repr(e)[:300]
+            if attempt + 1 < retries:
+                time.sleep(min(6.0, 1.5 + attempt * 0.75) + random.uniform(0.2, 1.0))
     return dict(ok=False, url=q.url(), error=err, flights=[])
 
 if __name__ == "__main__":
