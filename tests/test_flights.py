@@ -91,3 +91,32 @@ class TestOneWayRetries(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestPriceExtraction(unittest.TestCase):
+    def test_alternate_price_slot(self):
+        seg = [None] * 23
+        seg[3], seg[6] = "DPS", "MUC"
+        seg[8], seg[10], seg[11], seg[17] = [10, 0], [14, 0], 240, "A321"
+        seg[20], seg[21], seg[22] = [2027, 3, 1], [2027, 3, 1], ["SQ945"]
+        # Alternate price slot: k[1] has [None, None], then [None, 618]
+        ok_flight = [["SQ", ["Singapore Airlines"], [seg]], [[None, None], [None, 618]]]
+        ok_payload = [None, None, [[ok_flight]], [[]]]
+        
+        with mock.patch.object(flights, "fetch_flights_html", return_value=_ds1_html(ok_payload)):
+            res = flights.one_way("2027-03-01", "DPS", "MUC", "economy")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["flights"][0]["price"], 618)
+
+    def test_unpriced_fare(self):
+        seg = [None] * 23
+        seg[3], seg[6] = "DPS", "MUC"
+        seg[8], seg[10], seg[11], seg[17] = [10, 0], [14, 0], 240, "A321"
+        seg[20], seg[21], seg[22] = [2027, 3, 1], [2027, 3, 1], ["SQ945"]
+        # Unpriced fare: k[1] is None
+        ok_flight = [["SQ", ["Singapore Airlines"], [seg]], None]
+        ok_payload = [None, None, [[ok_flight]], [[]]]
+        
+        with mock.patch.object(flights, "fetch_flights_html", return_value=_ds1_html(ok_payload)):
+            res = flights.one_way("2027-03-01", "DPS", "MUC", "economy")
+            self.assertTrue(res["ok"])
+            self.assertIsNone(res["flights"][0]["price"])

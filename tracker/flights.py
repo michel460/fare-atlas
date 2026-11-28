@@ -15,7 +15,13 @@ def _ds1_error(payload):
     return "incomplete ds:1 payload"
 
 def _entry(k, bucket):
-    fl = k[0]; price = k[1][0][1] if k[1] and k[1][0] else None
+    fl = k[0]
+    price = None
+    if len(k) > 1 and isinstance(k[1], list):
+        for p_opt in k[1]:
+            if isinstance(p_opt, list) and len(p_opt) > 1 and isinstance(p_opt[1], (int, float)):
+                price = p_opt[1]
+                break
     legs = []
     for s in fl[2]:
         legs.append(dict(frm=s[3], to=s[6], dep_date=tuple(s[20]), dep=_t(s[8]), arr_date=tuple(s[21]), arr=_t(s[10]),
