@@ -34,6 +34,7 @@ AP = {
  "SGN":("Ho Chi Minh City","Vietnam",10.8188,106.6520),"SIN":("Singapore","Singapore",1.3644,103.9915),
  "SYD":("Sydney","Australia",-33.9399,151.1753),    "SZX":("Shenzhen","China",22.6393,113.8108),
  "TPE":("Taipei","Taiwan",25.0777,121.2328),        "VIE":("Vienna","Austria",48.1103,16.5697),
+ "VLC":("Valencia","Spain",39.4893,-0.4816),
  "XMN":("Xiamen","China",24.5440,118.1276),         "YVR":("Vancouver","Canada",49.1967,-123.1815),
  "YYZ":("Toronto","Canada",43.6777,-79.6248),       "ZRH":("Zurich","Switzerland",47.4647,8.5492),
 }
