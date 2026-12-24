@@ -35,7 +35,18 @@ def _entry(k, bucket):
                 arr=f"{legs[-1]['arr_date'][1]:02d}-{legs[-1]['arr_date'][2]:02d} {legs[-1]['arr'][0]:02d}:{legs[-1]['arr'][1]:02d}",
                 total_min=sum(l["dur"] for l in legs) + lay, layover_min=lay, legs=legs)
 
+# When Google starts refusing this host, every further request is refused too, and
+# asking again only prolongs it. After this many legs in a row fail, stop for the run.
+BLOCK_AFTER = 3
+_failed_in_a_row = 0
+
+def blocked():
+    return _failed_in_a_row >= BLOCK_AFTER
+
 def one_way(date, frm, to, seat, adults=1, max_stops=1, currency="USD", retries=8):
+    global _failed_in_a_row
+    if blocked():
+        return dict(ok=False, url=None, error="skipped: Google is refusing automated reads", flights=[])
     q = create_query(flights=[FlightQuery(date=date, from_airport=frm, to_airport=to, max_stops=max_stops)],
                      seat=seat, trip="one-way", passengers=Passengers(adults=adults), currency=currency, language="en-US")
     err = None
@@ -55,11 +66,13 @@ def one_way(date, frm, to, seat, adults=1, max_stops=1, currency="USD", retries=
                     for k in payload[idx][0]:
                         try: out.append(_entry(k, bucket))
                         except Exception as e: out.append(dict(bucket=bucket, parse_error=repr(e)[:120]))
+            _failed_in_a_row = 0
             return dict(ok=True, url=q.url(), flights=out)
         except Exception as e:
             err = repr(e)[:300]
             if attempt + 1 < retries:
                 time.sleep(min(6.0, 1.5 + attempt * 0.75) + random.uniform(0.2, 1.0))
+    _failed_in_a_row += 1
     return dict(ok=False, url=q.url(), error=err, flights=[])
 
 if __name__ == "__main__":

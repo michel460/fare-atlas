@@ -41,6 +41,9 @@ trips:
     source: serpapi              # true round-trip pricing plus Google's price insights
     serpapi_stops: 2
     fallback: fastflights        # keyless reader if SerpAPI fails or runs dry
+    # The other way round also works: `source: fastflights` with `fallback: serpapi`
+    # spends a metered search only when Google refuses the free read. Capped per run
+    # by a top-level `serpapi_fallback_per_run` (default 25).
     # Flexible dates on a metered API get expensive fast: four extra dates per
     # leg across three cabins is 24 searches a day. Pricing them with the free
     # reader instead means they can run EVERY day rather than once a week,

@@ -115,7 +115,7 @@ def dates_for(trip, leg, full):
     at more than once a week."""
     d = trip[leg]
     win = d.get("window") or []
-    if trip.get("window_source") == "fastflights":
+    if trip.get("window_source") == "fastflights" or trip.get("window_daily"):
         return [d["core"]] + win
     return [d["core"]] + (win if full else [])
 
@@ -127,8 +127,16 @@ def source_for(trip, leg, date):
         return trip["window_source"]
     return trip["source"]
 
+UNPRICED = set()    # (trip, cabin) where a fetch failed outright this run: "could not look", not "no flights"
+
+def depart_ok(trip, rows):
+    """earliest_dep drops departures before a local time. Unreadable times are kept."""
+    e = trip.get("earliest_dep")
+    return [r for r in rows if not e or len(r.get("dep") or "") < 16 or r["dep"][:16] >= str(e)[:16]]
+
 def collect(full_window):
     c = db(); fetches, errors = 0, []
+    serp_left = CFG.get("serpapi_fallback_per_run", 25)     # metered, so bounded
     for t in CFG["trips"]:
         for leg in legs(t):
             frm, to = (t["origin"], t["dest"]) if leg == "out" else (t["dest"], t["origin"])
@@ -141,14 +149,22 @@ def collect(full_window):
                         else:
                             rows, ins = fetch_fastflights(t["id"], leg, date, cabin, frm, to, t["max_stops"])
                     except Exception as e:
-                        errors.append(f"{t['id']}/{leg}/{date}/{cabin}: {e!r}"[:200])
-                        fb = t.get("fallback")
+                        errors.append(f"{t['id']}/{leg}/{date}/{cabin}: {e}"[:200])
+                        fb = t.get("fallback"); recovered = False
                         try:
                             if fb == "firecrawl": rows, ins = fetch_firecrawl(t["id"], leg, date, cabin, frm, to)
                             elif fb == "fastflights": rows, ins = fetch_fastflights(t["id"], leg, date, cabin, frm, to, t["max_stops"])
-                            if rows: errors[-1] += f" -> {fb} fallback OK ({len(rows)} rows)"
-                        except Exception as e2: errors.append(f"  {fb} fallback: {e2!r}"[:200])
+                            elif fb == "serpapi" and serp_left > 0 and source_for(t, leg, date) != "serpapi":
+                                serp_left -= 1
+                                rows, ins = fetch_serpapi(t["id"], leg, date, cabin, frm, to, t.get("serpapi_stops", t["max_stops"] + 1))
+                                recovered = True    # an empty answer from SerpAPI is still an answer
+                            if rows or recovered:
+                                recovered = True
+                                print(f"  recovered via {fb} ({len(rows)} rows): {errors.pop()}")
+                        except Exception as e2: errors[-1] = (errors[-1] + f" | {fb} fallback: {e2}")[:300]
+                        if not recovered: UNPRICED.add((t["id"], cabin))
                     fetches += 1
+                    rows = depart_ok(t, rows)
                     if rows:
                         c.executemany("INSERT INTO obs(run_id,ts,trip,leg,date,cabin,source,airlines,stops,via,dep,arr,total_min,layover_min,price,token) VALUES(:run_id,:ts,:trip,:leg,:date,:cabin,:source,:airlines,:stops,:via,:dep,:arr,:total_min,:layover_min,:price,:token)", rows)
                     if ins:
@@ -291,6 +307,9 @@ def fmt_metric_block(m, rows, last_alert, ins, verbose):
     lo = min(r[1] for r in rows) if rows else None; hi = max(r[1] for r in rows) if rows else None
     one_way = "ret" not in legs(t)
     lines = [f"*{t['name']} · {m['cabin'].replace('-', ' ')}*  ({days_to(m['trip'])} days to go)"]
+    if m["total"] is None and (m["trip"], m["cabin"]) in UNPRICED:
+        lines.append("No price today: the fare source could not be read." + (f" Last price ${rows[-1][1]:,} on {rows[-1][0][:10]}." if rows else ""))
+        return "\n".join(lines)
     if m["total"] is None:
         where = "on this leg" if one_way else "in either direction"
         lines.append(f"No itinerary with <= {t['max_stops']} stop {where}." + (f" Best 2-stop reference: ${m['ref2_total']:,} ({m['ref2_desc']})" if m["ref2_total"] else ""))
@@ -342,10 +361,19 @@ def digest(metrics):
         if key:
             with urllib.request.urlopen(f"https://serpapi.com/account.json?api_key={key}", timeout=30) as r: left = json.load(r).get("total_searches_left")
     except Exception: pass
-    errs = c.execute("SELECT errors FROM runs WHERE run_id=?", (RUN_ID,)).fetchone(); c.close()
+    errs = c.execute("SELECT errors, fetches FROM runs WHERE run_id=?", (RUN_ID,)).fetchone(); c.close()
     tail = [f"Prices per person, USD, mix-and-match one-ways. SerpAPI searches left: {left}."]
-    if errs and errs[0]: tail.append("Fetch errors this run:\n" + errs[0][:600])
+    if errs and errs[0]: tail.append(error_summary(errs[0].split("\n"), errs[1]))
     slack("\n\n".join(blocks + notes + tail), "✈️ Weekly fare digest")
+
+def error_summary(errors, fetches):
+    """One readable line per trip. The full list stays in the log and the runs table."""
+    by_trip = {}
+    for e in errors: by_trip[e.split("/", 1)[0]] = by_trip.get(e.split("/", 1)[0], 0) + 1
+    names = {t["id"]: t["name"] for t in CFG["trips"]}
+    lines = [f"{len(errors)} of {fetches} fare checks failed today, so some prices are missing."]
+    lines += [f"• {names.get(k, k)}: {n} failed" for k, n in by_trip.items()]
+    return "\n".join(lines + [f"First error: {errors[0]}"])
 
 # ---------------------------------------------------------------- main
 if __name__ == "__main__":
@@ -365,4 +393,4 @@ if __name__ == "__main__":
     n = check_alerts(metrics); print(f"  alerts sent: {n}")
     if mode == "digest" or NOW.weekday() == CFG["digest_weekday"] or "--digest" in sys.argv: digest(metrics); print("  digest sent")
     if errors and not (mode == "digest" or NOW.weekday() == CFG["digest_weekday"]):
-        slack("Fare tracker fetch errors:\n" + "\n".join(errors)[:3000], "⚠️ Fare tracker")
+        slack(error_summary(errors, fetches), "⚠️ Fare tracker")

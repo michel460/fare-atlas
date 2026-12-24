@@ -58,6 +58,9 @@ def _ds1_html(payload):
 
 
 class TestOneWayRetries(unittest.TestCase):
+    def setUp(self):
+        flights._failed_in_a_row = 0
+
     def test_recovers_after_transient_error_response(self):
         err_payload = [13, None, [["type.googleapis.com/travel.frontend.flights.ErrorResponse", []]]]
         seg = [None] * 23
@@ -93,6 +96,9 @@ if __name__ == "__main__":
     unittest.main()
 
 class TestPriceExtraction(unittest.TestCase):
+    def setUp(self):
+        flights._failed_in_a_row = 0
+
     def test_alternate_price_slot(self):
         seg = [None] * 23
         seg[3], seg[6] = "DPS", "MUC"

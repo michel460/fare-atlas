@@ -242,8 +242,8 @@ def run():
     # fixed-date alerts down with it. That isolation also makes a broken
     # reader silent, so say so rather than going quiet with stale numbers.
     if fetches and len(errors) * 2 >= fetches:
-        slack("{} of {} fetches failed, so watchlist prices may be stale.\n\n{}".format(
-                  len(errors), fetches, "\n".join(errors[:6])[:1200]),
+        slack("{} of {} fetches failed, so watchlist prices may be stale.\nFirst error: {}".format(
+                  len(errors), fetches, errors[0]),
               "⚠️ Watchlist degraded")
     elif active and not c.execute("SELECT 1 FROM wbest WHERE run_id=?", (RUN_ID,)).fetchone():
         slack("No destination produced a price this run.", "⚠️ Watchlist found nothing")
